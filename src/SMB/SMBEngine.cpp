@@ -1,0 +1,335 @@
+#include <cstring>
+
+#include "../Configuration.hpp"
+
+#include "../Emulation/APU.hpp"
+#include "../Emulation/Controller.hpp"
+#include "../Emulation/PPU.hpp"
+
+#include "SMBEngine.hpp"
+
+#define DATA_STORAGE_OFFSET 0x8000 // Starting address for storing constant data
+
+//---------------------------------------------------------------------
+// Public interface
+//---------------------------------------------------------------------
+
+SMBEngine::SMBEngine(uint8_t* romImage) :
+    a(*this, &registerA),
+    x(*this, &registerX),
+    y(*this, &registerY),
+    s(*this, &registerS)
+{
+    apu = new APU();
+    ppu = new PPU(*this);
+    controller1 = new Controller();
+    controller2 = new Controller();
+
+    // CHR Location in ROM: Header (16 bytes) + 2 PRG pages (16k each)
+    chr = (romImage + 16 + (16384 * 2));
+
+    // Start from a defined power-on state (these were left uninitialised before)
+    c = false;
+    z = false;
+    n = false;
+    registerA = 0;
+    registerX = 0;
+    registerY = 0;
+    registerS = 0;
+    memset(dataStorage, 0, sizeof(dataStorage));
+    memset(ram, 0, sizeof(ram));
+    memset(soundEvents, 0, sizeof(soundEvents));
+    memset(returnIndexStack, 0, sizeof(returnIndexStack));
+    returnIndexStackTop = 0;
+}
+
+SMBEngine::~SMBEngine()
+{
+    delete apu;
+    delete ppu;
+    delete controller1;
+    delete controller2;
+}
+
+void SMBEngine::audioCallback(uint8_t* stream, int length)
+{
+    apu->output(stream, length);
+}
+
+APU& SMBEngine::getAPU()
+{
+    return *apu;
+}
+
+uint8_t SMBEngine::peekRam(uint16_t address) const
+{
+    return ram[address & 0x7ff];
+}
+
+Controller& SMBEngine::getController1()
+{
+    return *controller1;
+}
+
+Controller& SMBEngine::getController2()
+{
+    return *controller2;
+}
+
+void SMBEngine::render(uint32_t* buffer)
+{
+    ppu->render(buffer);
+}
+
+void SMBEngine::reset()
+{
+    // Run the decompiled code for initialization
+    code(0);
+}
+
+void SMBEngine::saveState(std::vector<uint8_t>& out) const
+{
+    out.clear();
+    out.insert(out.end(), ram, ram + sizeof ram);
+    out.push_back(registerA); out.push_back(registerX); out.push_back(registerY); out.push_back(registerS);
+    out.push_back((c ? 1 : 0) | (z ? 2 : 0) | (n ? 4 : 0));
+    ppu->saveState(out);
+}
+
+bool SMBEngine::loadState(const std::vector<uint8_t>& in)
+{
+    if (in.size() < sizeof ram + 5)
+    {
+        return false;
+    }
+    const uint8_t* p = in.data();
+    memcpy(ram, p, sizeof ram); p += sizeof ram;
+    registerA = *p++; registerX = *p++; registerY = *p++; registerS = *p++;
+    const uint8_t f = *p++;
+    c = (f & 1) != 0; z = (f & 2) != 0; n = (f & 4) != 0;
+    ppu->loadState(p);
+    returnIndexStackTop = 0;
+    return true;
+}
+
+void SMBEngine::pokeRam(uint16_t address, uint8_t value)
+{
+    ram[address & 0x7ff] = value;
+}
+
+void SMBEngine::givePowerUp()
+{
+    code(2);
+}
+
+void SMBEngine::forceShrink()
+{
+    code(5);
+}
+
+int SMBEngine::scanGoal(int& kind)
+{
+    code(4);
+    const int lo = peekRam(0x07f0), hi = peekRam(0x07f1);
+    kind = peekRam(0x07f2);
+    return (lo == 0xff && hi == 0xff) ? -1 : (hi << 8) | lo;
+}
+
+bool SMBEngine::breakBrick(int absX, int y)
+{
+    const int x = ram[0x03ee] & 1;
+    const int yoff = ((y & 0xf0) - 0x20) & 0xff;
+    if (y < 0x20 || yoff >= 0xd0) return false;
+    const int base = 0x500 + ((absX >> 8) & 1) * 0xd0;
+    const int addr = base + ((absX >> 4) & 15) + yoff;
+    if (ram[addr] != 0x51 && ram[addr] != 0x52) return false;
+    if (ram[0x26 + x] != 0) return false;
+    ram[0x26 + x] = 0x12;
+    ram[0x03e4 + x] = (uint8_t)yoff;
+    ram[0x03e6 + x] = (uint8_t)((addr - yoff) & 0xff);
+    ram[0x03e8 + x] = 0;
+    ram[addr] = 0x23;
+    ram[0x8f + x] = (uint8_t)(absX & 0xf0);
+    ram[0x76 + x] = (uint8_t)(absX >> 8);
+    ram[0x03ea + x] = (uint8_t)(absX >> 8);
+    ram[0xbe + x] = 1;
+    ram[0xd7 + x] = (uint8_t)y;
+    ram[0x03ec + x] = 1;
+    ram[0xfd] = 1;
+    code(6);
+    ram[0x03ee] ^= 1;
+    return true;
+}
+
+void SMBEngine::giveCoin()
+{
+    code(3);
+}
+
+void SMBEngine::update()
+{
+    memset(soundEvents, 0, sizeof(soundEvents));
+    // Run the decompiled code for the NMI handler
+    code(1);
+
+    // Update the APU (always: the in-game menu can switch sound on at any time)
+    apu->stepFrame();
+}
+
+//---------------------------------------------------------------------
+// Private methods
+//---------------------------------------------------------------------
+
+void SMBEngine::compare(uint8_t value1, uint8_t value2)
+{
+    uint8_t result = value1 - value2;
+    c = (value1 >= value2);
+    setZN(result);
+}
+
+void SMBEngine::bit(uint8_t value)
+{
+    n = (value & (1 << 7)) != 0;
+    z = (registerA & value) == 0;
+}
+
+uint8_t* SMBEngine::getCHR()
+{
+    return chr;
+}
+
+uint8_t* SMBEngine::getDataPointer(uint16_t address)
+{
+    // Constant data
+    if( address >= DATA_STORAGE_OFFSET )
+    {
+        return dataStorage + (address - DATA_STORAGE_OFFSET);
+    }
+    // RAM and Mirrors
+    else if( address < 0x2000 )
+    {
+        return ram + (address & 0x7ff);
+    }
+
+    return nullptr;
+}
+
+MemoryAccess SMBEngine::getMemory(uint16_t address)
+{
+    uint8_t* dataPointer = getDataPointer(address);
+    if( dataPointer != nullptr )
+    {
+        return MemoryAccess(*this, dataPointer);
+    }
+    else
+    {
+        return MemoryAccess(*this, readData(address));
+    }
+}
+
+uint16_t SMBEngine::getMemoryWord(uint8_t address)
+{
+    return (uint16_t)readData(address) + ((uint16_t)(readData(address + 1)) << 8);
+}
+
+void SMBEngine::pha()
+{
+    writeData(0x100 | (uint16_t)registerS, registerA);
+    registerS--;
+}
+
+void SMBEngine::pla()
+{
+    registerS++;
+    a = readData(0x100 | (uint16_t)registerS);
+}
+
+int SMBEngine::popReturnIndex()
+{
+    return returnIndexStack[returnIndexStackTop--];
+}
+
+void SMBEngine::pushReturnIndex(int index)
+{
+    returnIndexStack[++returnIndexStackTop] = index;
+}
+
+uint8_t SMBEngine::readData(uint16_t address)
+{
+    // Constant data
+    if( address >= DATA_STORAGE_OFFSET )
+    {
+        return dataStorage[address - DATA_STORAGE_OFFSET];
+    }
+    // RAM and Mirrors
+    else if( address < 0x2000 )
+    {
+        return ram[address & 0x7ff];
+    }
+    // PPU Registers and Mirrors
+    else if( address < 0x4000 )
+    {
+        return ppu->readRegister(0x2000 + (address & 0x7));
+    }
+    // IO registers
+    else if( address < 0x4020 )
+    {
+        switch (address)
+        {
+        case 0x4016:
+            return controller1->readByte();
+        case 0x4017:
+            return controller2->readByte();
+        }
+    }
+
+    return 0;
+}
+
+void SMBEngine::setZN(uint8_t value)
+{
+    z = (value == 0);
+    n = (value & (1 << 7)) != 0;
+}
+
+void SMBEngine::writeData(uint16_t address, uint8_t value)
+{
+    // RAM and Mirrors
+    if( address < 0x2000 )
+    {
+        ram[address & 0x7ff] = value;
+        if( address >= 0xfb && address <= 0xff && value != 0 )
+        {
+            soundEvents[address - 0xfb] |= value;
+        }
+    }
+    // PPU Registers and Mirrors
+    else if( address < 0x4000 )
+    {
+        ppu->writeRegister(0x2000 + (address & 0x7), value);
+    }
+    // IO registers
+    else if( address < 0x4020 )
+    {
+        switch( address )
+        {
+        case 0x4014:
+            ppu->writeDMA(value);
+            break;
+        case 0x4016:
+            controller1->writeByte(value);
+            controller2->writeByte(value);
+            break;
+        default:
+            apu->writeRegister(address, value);
+            break;
+        }
+    }
+}
+
+void SMBEngine::writeData(uint16_t address, const uint8_t* data, size_t length)
+{
+    address -= DATA_STORAGE_OFFSET;
+
+    memcpy(dataStorage + (std::ptrdiff_t)address, data, length);
+}

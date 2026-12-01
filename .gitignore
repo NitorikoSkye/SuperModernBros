@@ -1,0 +1,5 @@
+*.nes
+*.exe
+out/
+build/
+smbc.conf
