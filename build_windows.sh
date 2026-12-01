@@ -5,7 +5,9 @@ cd "$(dirname "$0")"
 CXX=${CXX:-x86_64-w64-mingw32-g++-posix}
 RES=${RES:-x86_64-w64-mingw32-windres}
 SDL_PREFIX=${SDL_PREFIX:-/usr/x86_64-w64-mingw32}
-FL="-std=c++17 -O2 -I src -I third -isystem third/inc -I $SDL_PREFIX/include -I $SDL_PREFIX/include/SDL2"
+BOOST_INC=${BOOST_INC:-/usr/include/boost}   # header-only Boost (property_tree, utility/binary)
+mkdir -p out/inc && ln -sfn "$BOOST_INC" out/inc/boost
+FL="-std=c++17 -O2 -isystem out/inc -I src -I third -isystem third/inc -I $SDL_PREFIX/include -I $SDL_PREFIX/include/SDL2"
 mkdir -p out/obj
 $RES -I assets -i assets/icon.rc -O coff -o out/icon.res.o
 for f in src/*.cpp src/Emulation/*.cpp src/SMB/*.cpp src/Util/*.cpp; do
