@@ -4,6 +4,18 @@ A parody "Modern Experience" version of Super Mario Bros. for Windows: fake laun
 achievements, loot boxes, paid revives, "AI upscaling", FrameGen ghosting, fake bugs and live-service pop-ups,
 and plenty more. It is satire of modern game monetisation; everything is fake and nothing is ever charged.
 
+## Screenshots
+
+Rendered from the game's own post-processing and overlay code on a test scene (blocks and terrain only, no characters or ROM data).
+
+| Day | Underwater | Castle |
+|---|---|---|
+| ![Day](docs/screenshots/day.png) | ![Underwater](docs/screenshots/underwater.png) | ![Castle](docs/screenshots/castle.png) |
+
+| Night | Live-service HUD | Survey pop-up | Ad pop-up |
+|---|---|---|---|
+| ![Night](docs/screenshots/night.png) | ![HUD](docs/screenshots/live-service-ui.png) | ![Survey](docs/screenshots/survey-popup.png) | ![Ad](docs/screenshots/ad-popup.png) |
+
 ## ROM required (not included)
 
 This repository contains **no Nintendo code or assets**. You need your own legally obtained
