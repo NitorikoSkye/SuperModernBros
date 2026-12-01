@@ -8,7 +8,7 @@ jobs:
       - name: Install toolchain and SDL2
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 curl
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 libboost-dev curl
           curl -sL https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-devel-2.30.9-mingw.tar.gz | tar xz
           echo "SDL_PREFIX=$PWD/SDL2-2.30.9/x86_64-w64-mingw32" >> $GITHUB_ENV
       - name: Build
