@@ -7,7 +7,7 @@ RES=${RES:-x86_64-w64-mingw32-windres}
 SDL_PREFIX=${SDL_PREFIX:-/usr/x86_64-w64-mingw32}
 FL="-std=c++17 -O2 -I src -I third -isystem third/inc -I $SDL_PREFIX/include -I $SDL_PREFIX/include/SDL2"
 mkdir -p out/obj
-$RES -i assets/icon.rc -O coff -o out/icon.res.o
+$RES -I assets -i assets/icon.rc -O coff -o out/icon.res.o
 for f in src/*.cpp src/Emulation/*.cpp src/SMB/*.cpp src/Util/*.cpp; do
   $CXX $FL -c $f -o out/obj/$(echo $f | tr / _).o &
 done
